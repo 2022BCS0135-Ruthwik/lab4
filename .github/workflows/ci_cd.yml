@@ -1,0 +1,101 @@
+name: MLOps CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run training script
+        run: python scripts/train.py
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: model-artifacts
+          path: |
+            outputs/model.pkl
+            outputs/metrics.json
+
+  deploy:
+    needs: train
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v3
+        with:
+          name: model-artifacts
+          path: outputs/
+
+      - name: Read metrics and Compare
+        id: compare
+        run: |
+          R2_VALUE=$(jq -r '.r2' outputs/metrics.json)
+          BEST_R2=${{ vars.BEST_R2 }}
+          
+          echo "Current R2: $R2_VALUE"
+          echo "Best R2: $BEST_R2"
+          
+          # Compare if R2_VALUE <= BEST_R2
+          if (( $(echo "$R2_VALUE <= $BEST_R2" | bc -l) )); then
+            echo "2022BCS0135 ---- Metric did not improve"
+            echo "deploy=false" >> $GITHUB_ENV
+          else
+            echo "Metric improved!"
+            echo "deploy=true" >> $GITHUB_ENV
+            echo "NEW_R2=$R2_VALUE" >> $GITHUB_ENV
+          fi
+
+      - name: Stop if not improved
+        if: env.deploy == 'false'
+        run: |
+          echo "Deployment skipped. Metric did not improve."
+          exit 0
+
+      - name: Prepare model for Docker
+        if: env.deploy == 'true'
+        run: |
+          cp outputs/model.pkl app/model.pkl
+
+      - name: Login to Docker Hub
+        if: env.deploy == 'true'
+        uses: docker/login-action@v2
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Build and Push Docker image
+        if: env.deploy == 'true'
+        uses: docker/build-push-action@v4
+        with:
+          context: .
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/wine_predict_2022bcs0135:latest
+
+      - name: Update Baseline Metric
+        if: env.deploy == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          gh api \
+            --method PATCH \
+            -H "Accept: application/vnd.github+json" \
+            /repos/${{ github.repository }}/actions/variables/BEST_R2 \
+            -f name='BEST_R2' -f value="${{ env.NEW_R2 }}"
