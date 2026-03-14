@@ -24,7 +24,7 @@ jobs:
         run: python scripts/train.py
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: model-artifacts
           path: |
@@ -39,7 +39,7 @@ jobs:
         uses: actions/checkout@v3
 
       - name: Download artifacts
-        uses: actions/download-artifact@v3
+        uses: actions/download-artifact@v4
         with:
           name: model-artifacts
           path: outputs/
@@ -53,7 +53,6 @@ jobs:
           echo "Current R2: $R2_VALUE"
           echo "Best R2: $BEST_R2"
           
-          # Compare if R2_VALUE <= BEST_R2
           if (( $(echo "$R2_VALUE <= $BEST_R2" | bc -l) )); then
             echo "2022BCS0135 ---- Metric did not improve"
             echo "deploy=false" >> $GITHUB_ENV
